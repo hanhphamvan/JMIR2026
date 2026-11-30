@@ -1,12 +1,12 @@
-# Does Specimen Dispatch Optimization Shorten Outpatient Laboratory Turnaround Time? A 10-Month Two-Wave Fork–Join Simulation Study
+# Does Specimen Dispatch Optimization Shorten Outpatient Laboratory Turnaround Time? A Fork–Join Simulation Study With 2 Temporal Validation Waves Over 10 Months
 
-Public reproducibility repository accompanying the JMIR manuscript evaluating a **two-wave Fork–Join discrete-event simulation (DES) and Memetic Digital Twin–Genetic Algorithm (Memetic DT-GA)** dispatch framework for outpatient clinical laboratory turnaround time (TAT) and >120-minute service-level agreement (SLA) compliance.
+Public reproducibility repository (`v1.3.0`) accompanying the JMIR manuscript evaluating a **3-layer data-calibrated offline digital-twin simulation core (HIS-LIS operational data, Fork–Join discrete-event simulation [DES], and Memetic Digital Twin–Genetic Algorithm [Memetic DT-GA] policy optimizer)** for outpatient clinical laboratory turnaround time (TAT) and >120-minute service-level agreement (SLA) compliance across 2 temporal validation waves over 10 months.
 
 ---
 
 ## 1. Repository Layout & Zero-PHI Data Policy
 
-This repository contains the complete simulation and optimization source code, standalone diagnostic analysis scripts, and a **purely synthetic, non-clinical 304-day schema-matched benchmark dataset** (`data/synthetic_demo_orders.csv.gz`; 15,349 rows generated with PRNG seed `202611`, containing zero patient records):
+This repository contains the complete simulation and optimization source code, standalone diagnostic analysis scripts (`01` through `05`), and a **purely synthetic, non-clinical 304-day schema-matched benchmark dataset** (`data/synthetic_demo_orders.csv.gz`; 15,349 rows generated with PRNG seed `202611`, containing zero patient records):
 
 ```text
 ├── algorithm/
@@ -19,10 +19,11 @@ This repository contains the complete simulation and optimization source code, s
 │   ├── generate_synthetic_benchmark.py    # De novo synthetic 304-day dataset generator (seed 202611)
 │   └── run_all_from_scratch.py            # End-to-end pipeline runner
 ├── analysis_scripts/
-│   ├── 01_audit_start_time_invariance.py  # Start-time invariance (Eq. 13) & information checks
-│   ├── 02_audit_wilcoxon_permutation.py   # Sign-flip permutation Wilcoxon tests & 2-level bootstrap CIs
-│   ├── 03_audit_calibration_lag_sensitivity.py # Analytic T2–T4 vs T2–T5 replay vs calibration-period lag draws
-│   ├── 04_audit_received_scan_and_tight_capacity.py # Empirical T3–T4 onboard peaks, May 11 exclusion, tight capacity (c_m<=10,6) & re-optimization
+│   ├── 01_audit_start_time_invariance.py            # Start-time invariance (Eq. 13) & information checks
+│   ├── 02_audit_wilcoxon_permutation.py             # Sign-flip permutation Wilcoxon tests & 2-level bootstrap CIs
+│   ├── 03_audit_calibration_lag_sensitivity.py      # Analytic T2–T4 vs T2–T5 replay vs calibration-period lag draws
+│   ├── 04_audit_received_scan_and_tight_capacity.py # T2 vs RECEIVED scan-in, T3–T4 peaks, May 11 exclusion, tight caps (c_m<=10,6)
+│   ├── 05_comprehensive_reviewer_audits_A1_to_A8.py # Stage/section/monthly error decomposition (A1), dynamic calibration & ex-ante forecast (A2), causal delay predictor r_hat_i (A3), history-constrained routing (A4), unidirectional occupancy bounds (A5), 3D Pareto & Eq. 10 loss (A6), exact HiGHS MILP oracle (A7), and patient-level thresholds (A8)
 │   └── README.md
 ├── data/
 │   └── synthetic_demo_orders.csv.gz       # Synthetic 304-day benchmark dataset (15,349 rows; zero PHI)
@@ -44,4 +45,5 @@ This repository contains the complete simulation and optimization source code, s
 pip install -r requirements.txt
 export PYTHONHASHSEED=0
 python algorithm/run_all_from_scratch.py
+python analysis_scripts/05_comprehensive_reviewer_audits_A1_to_A8.py
 ```
