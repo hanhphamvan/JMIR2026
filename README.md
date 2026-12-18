@@ -1,12 +1,12 @@
-# Does Specimen Dispatch Optimization Shorten Outpatient Laboratory Turnaround Time? A Fork–Join Simulation Study With 2 Temporal Validation Waves Over 10 Months
+# Specimen Dispatch Optimization for Outpatient Laboratory Turnaround Time: Retrospective Fork/Join Simulation Study With 2 Temporal Validation Waves
 
-Public reproducibility repository (`v1.3.0`) accompanying the JMIR manuscript evaluating a **3-layer data-calibrated offline digital-twin simulation core (HIS-LIS operational data, Fork–Join discrete-event simulation [DES], and Memetic Digital Twin–Genetic Algorithm [Memetic DT-GA] policy optimizer)** for outpatient clinical laboratory turnaround time (TAT) and >120-minute service-level agreement (SLA) compliance across 2 temporal validation waves over 10 months.
+Public reproducibility repository (`v1.4.0`) accompanying the JMIR manuscript evaluating a **3-layer data-calibrated offline simulation core (HIS-LIS operational data, Fork–Join discrete-event simulation [DES], and Memetic Digital Twin–Genetic Algorithm [Memetic DT-GA] policy optimizer)** for outpatient clinical laboratory turnaround time (TAT) and >120-minute service-level agreement (SLA) compliance across 2 temporal validation waves over 10 months.
 
 ---
 
 ## 1. Repository Layout & Zero-PHI Data Policy
 
-This repository contains the complete simulation and optimization source code, standalone diagnostic analysis scripts (`01` through `05`), and a **purely synthetic, non-clinical 304-day schema-matched benchmark dataset** (`data/synthetic_demo_orders.csv.gz`; 15,349 rows generated with PRNG seed `202611`, containing zero patient records):
+This repository contains the complete simulation and optimization source code, standalone diagnostic analysis scripts (`01` through `06`), and a **purely synthetic, non-clinical 304-day schema-matched benchmark dataset** (`data/synthetic_demo_orders.csv.gz`; 15,349 rows generated with PRNG seed `202611`, containing zero patient records):
 
 ```text
 ├── algorithm/
@@ -24,6 +24,7 @@ This repository contains the complete simulation and optimization source code, s
 │   ├── 03_audit_calibration_lag_sensitivity.py      # Analytic T2–T4 vs T2–T5 replay vs calibration-period lag draws
 │   ├── 04_audit_received_scan_and_tight_capacity.py # T2 vs RECEIVED scan-in, T3–T4 peaks, May 11 exclusion, tight caps (c_m<=10,6)
 │   ├── 05_comprehensive_reviewer_audits_A1_to_A8.py # Stage/section/monthly error decomposition (A1), dynamic calibration & ex-ante forecast (A2), causal delay predictor r_hat_i (A3), history-constrained routing (A4), unidirectional occupancy bounds (A5), 3D Pareto & Eq. 10 loss (A6), exact HiGHS MILP oracle (A7), and patient-level thresholds (A8)
+│   ├── 06_v7_strictly_causal_and_reliability_audits.py # V7 strictly causal r_hat_i (cumulative arrivals + prior-day volume), 30-draw calibration lag pool, strictly causal dynamic calibration, missing-T3 masking, exact MILP relaxed vs post-hoc validation + LP lower bound, 6-seed coprimary & breach-only objective, disagreement rate, and MBB block-length sensitivity
 │   └── README.md
 ├── data/
 │   └── synthetic_demo_orders.csv.gz       # Synthetic 304-day benchmark dataset (15,349 rows; zero PHI)
@@ -46,4 +47,5 @@ pip install -r requirements.txt
 export PYTHONHASHSEED=0
 python algorithm/run_all_from_scratch.py
 python analysis_scripts/05_comprehensive_reviewer_audits_A1_to_A8.py
+python analysis_scripts/06_v7_strictly_causal_and_reliability_audits.py
 ```
