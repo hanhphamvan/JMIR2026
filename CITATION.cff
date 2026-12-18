@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software or synthetic benchmark dataset, please cite it using the metadata below."
 type: software
-version: 1.4.0
+version: 1.4.1
 title: "Specimen Dispatch Optimization for Outpatient Laboratory Turnaround Time: Retrospective Fork/Join Simulation Study With 2 Temporal Validation Waves"
 authors:
   - family-names: Pham

@@ -1,6 +1,6 @@
 # Specimen Dispatch Optimization for Outpatient Laboratory Turnaround Time: Retrospective Fork/Join Simulation Study With 2 Temporal Validation Waves
 
-Public reproducibility repository (`v1.4.0`) accompanying the JMIR manuscript evaluating a **3-layer data-calibrated offline simulation core (HIS-LIS operational data, Fork–Join discrete-event simulation [DES], and Memetic Digital Twin–Genetic Algorithm [Memetic DT-GA] policy optimizer)** for outpatient clinical laboratory turnaround time (TAT) and >120-minute service-level agreement (SLA) compliance across 2 temporal validation waves over 10 months.
+Public reproducibility repository (`v1.4.1`) accompanying the JMIR manuscript evaluating a **3-layer data-calibrated offline simulation core (HIS-LIS operational data, Fork–Join discrete-event simulation [DES], and Memetic Digital Twin–Genetic Algorithm [Memetic DT-GA] policy optimizer)** for outpatient clinical laboratory turnaround time (TAT) and >120-minute service-level agreement (SLA) compliance across 2 temporal validation waves over 10 months.
 
 ---
 
@@ -24,7 +24,7 @@ This repository contains the complete simulation and optimization source code, s
 │   ├── 03_audit_calibration_lag_sensitivity.py      # Analytic T2–T4 vs T2–T5 replay vs calibration-period lag draws
 │   ├── 04_audit_received_scan_and_tight_capacity.py # T2 vs RECEIVED scan-in, T3–T4 peaks, May 11 exclusion, tight caps (c_m<=10,6)
 │   ├── 05_comprehensive_reviewer_audits_A1_to_A8.py # Stage/section/monthly error decomposition (A1), dynamic calibration & ex-ante forecast (A2), causal delay predictor r_hat_i (A3), history-constrained routing (A4), unidirectional occupancy bounds (A5), 3D Pareto & Eq. 10 loss (A6), exact HiGHS MILP oracle (A7), and patient-level thresholds (A8)
-│   ├── 06_v7_strictly_causal_and_reliability_audits.py # V7 strictly causal r_hat_i (cumulative arrivals + prior-day volume), 30-draw calibration lag pool, strictly causal dynamic calibration, missing-T3 masking, exact MILP relaxed vs post-hoc validation + LP lower bound, 6-seed coprimary & breach-only objective, disagreement rate, and MBB block-length sensitivity
+│   ├── 06_v7_strictly_causal_and_reliability_audits.py # Unified V7.1 single-source-of-truth pipeline: strictly causal r_hat_i (cumulative arrivals + prior-day volume), 30-draw calibration lag pools (all 11 policies, 6 seeds, subgroups), strictly causal dynamic cadence & full ex-ante forecast, bidirectional T3 masking (pool-median & random-draw MAE), per-device unidirectional table (A16), 30-rep duration resampling, exact relaxed vs post-hoc MILP + HiGHS LP lower bound (May & Jul–Oct), exact Memetic GA breach-only 6-seed reoptimization, action-level decision disagreement (>=2 waiting jobs), 4-day Wave-2 trace, and MBB block-length sensitivity
 │   └── README.md
 ├── data/
 │   └── synthetic_demo_orders.csv.gz       # Synthetic 304-day benchmark dataset (15,349 rows; zero PHI)
