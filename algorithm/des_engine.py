@@ -123,6 +123,8 @@ class DaySimOutput:
     job_count_done: int = 0
     analyzer_jobs: Dict[str, int] = field(default_factory=dict)
     analyzer_busy_min: Dict[str, float] = field(default_factory=dict)
+    enc_cmax: Optional[np.ndarray] = None
+    enc_vstart: Optional[np.ndarray] = None
 
 
 def _diurnal_epoch(t_min: float) -> int:
@@ -304,6 +306,8 @@ def simulate_day(
     heapq.heapify(val_heap)
     q_val = cfg.val_service_min
     enc_tats = [0.0] * n_enc
+    enc_cmax = [0.0] * n_enc
+    enc_vstart = [0.0] * n_enc
     w0 = float(w[0]) if w is not None else 0.0
     w1 = float(w[1]) if w is not None else 0.0
     w2 = float(w[2]) if w is not None else 0.0
@@ -547,9 +551,11 @@ def simulate_day(
                 enc_max_pred_rem[e] = max(plist) if plist else 0.0
             else:
                 enc_max_pred_rem[e] = 0.0
+                enc_cmax[e] = t
                 # Fork-Join barrier satisfied: enter FCFS validation staff queue
                 v_earliest = val_heap[0]
                 v_start = t if t >= v_earliest else v_earliest
+                enc_vstart[e] = v_start
                 v_end = v_start + q_val
                 heapq.heapreplace(val_heap, v_end)
                 f_e = v_end + enc_res_lag[e] * lag_mult
@@ -612,4 +618,6 @@ def simulate_day(
         job_count_done=tot_t2_t4_cnt,
         analyzer_jobs=analyzer_jobs,
         analyzer_busy_min=analyzer_busy_min,
+        enc_cmax=np.asarray(enc_cmax, dtype=float),
+        enc_vstart=np.asarray(enc_vstart, dtype=float),
     )

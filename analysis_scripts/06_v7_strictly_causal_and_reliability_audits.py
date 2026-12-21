@@ -1,5 +1,5 @@
 """
-Script 06 (v1.4.1): Unified, Single-Source-of-Truth JMIR V7.1 Audits.
+Script 06 (v1.4.2): Unified, Single-Source-of-Truth JMIR V7.2 Audits.
 
 Reproduces EVERY post-hoc and coprimary metric reported in the JMIR manuscript
 and Multimedia Appendix 2 (Tables 2-6 and Tables A15-A18) directly from raw
@@ -58,6 +58,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import minimize_scalar, milp, linprog, LinearConstraint, Bounds
 from scipy.sparse import lil_matrix
+from scipy import stats
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALG_DIR = os.path.join(BASE_DIR, "algorithm")
@@ -555,6 +556,27 @@ def trace_day_detailed(day: DayWorkload, cfg: SimConfig, policy: str, w=None, us
                 pk = cur
         return pk
 
+    # Check Eq. (3) assignment/section compatibility, Eq. (5) sequential cadence, Eq. (6) onboard cap, Eq. (8) Fork/Join
+    assign_viol = int(np.sum(job_mach < 0))
+    for j_i in range(n_jobs):
+        if job_mach[j_i] >= 0 and ANALYZER_SPECS[job_mach[j_i]]["group"] != job_grp[j_i]:
+            assign_viol += 1
+    fj_viol = int(np.sum(enc_vstart < enc_cmax - 1e-9))
+    cad_viol = 0
+    onb_viol = 0
+    for m_idx, spec in enumerate(ANALYZER_SPECS):
+        if spec["mode"] == "seq":
+            if max_onboard[m_idx] > spec["cap"]:
+                onb_viol += 1
+            js_m = np.where(job_mach == m_idx)[0]
+            if len(js_m) > 1:
+                ts = np.sort(job_start[js_m] - load_dur)
+                g_m = spec["group"]
+                for k_i in range(len(ts) - 1):
+                    cad_req = cad_epochs[str(g_m)][_diurnal_epoch(ts[k_i])] * cad_mult
+                    if ts[k_i + 1] - ts[k_i] < cad_req - 1e-6:
+                        cad_viol += 1
+
     return {
         "job_rho": np.array(job_rho),
         "job_start": job_start,
@@ -571,6 +593,10 @@ def trace_day_detailed(day: DayWorkload, cfg: SimConfig, policy: str, w=None, us
         "max_batch": max_batch,
         "max_onboard": {ANALYZER_SPECS[i]["name"]: max_onboard[i] for i in active_m_indices if ANALYZER_SPECS[i]["mode"] == "seq"},
         "min_readiness_slack": float(np.min(job_start - np.array(job_rho) - load_dur)) if n_jobs else 0.0,
+        "assign_viol": assign_viol,
+        "cad_viol": cad_viol,
+        "onb_viol": onb_viol,
+        "fj_viol": fj_viol,
     }
 
 
@@ -638,19 +664,54 @@ def main():
             "max_peak_validators": max(r["peak_validators"] for r in tr_list),
             "max_coag_batch": max(r["max_batch"] for r in tr_list),
             "min_readiness_slack": min(r["min_readiness_slack"] for r in tr_list),
+            "assign_viol": sum(r["assign_viol"] for r in tr_list),
+            "cad_viol": sum(r["cad_viol"] for r in tr_list),
+            "onb_viol": sum(r["onb_viol"] for r in tr_list),
+            "fj_viol": sum(r["fj_viol"] for r in tr_list),
+            "val_wait_encounters": int(sum(int(np.sum((r["enc_vstart"] - r["enc_cmax"]) > 1e-9)) for r in tr_list)),
+            "val_wait_max_min": round(float(max(float(np.max(r["enc_vstart"] - r["enc_cmax"])) for r in tr_list)), 3),
+            "uriscan_super_peak": max(r["max_onboard"].get("Uriscan_Super", 0) for r in tr_list),
+            "urinalysis_peak": max(r["max_onboard"].get("Urinalysis", 0) for r in tr_list),
             "all_eq3_to_9_batch_loader_ok": bool(
                 max(r["peak_loaders_batch"] for r in tr_list) <= 8
                 and max(r["peak_validators"] for r in tr_list) <= 5
                 and max(r["max_batch"] for r in tr_list) <= 25
                 and min(r["min_readiness_slack"] for r in tr_list) >= -1e-9
+                and sum(r["assign_viol"] + r["cad_viol"] + r["onb_viol"] + r["fj_viol"] for r in tr_list) == 0
             ),
         }
+
+    # Audit ALL 11 policies across all 154 test days for Eqs. (3)-(9)
+    all11_feas_specs = [
+        ("FCFS", "FCFS", None, None, True),
+        ("SPT", "SPT", None, None, True),
+        ("EDD", "EDD", None, None, True),
+        ("LST", "LST", None, None, True),
+        ("HRRN", "HRRN", None, None, True),
+        ("Completion Heuristic", "COMPLETION", None, None, True),
+        ("Standard Linear DT-GA", "STD_LINEAR", np.array(learned["Standard_Linear_DT_GA"]["w1_median_seed_vec"]), np.array(learned["Standard_Linear_DT_GA"]["w2_median_seed_vec"]), False),
+        ("Differential Evolution", "MEMETIC", np.array(learned["Differential_Evolution"]["w1_median_seed_vec"]), np.array(learned["Differential_Evolution"]["w2_median_seed_vec"]), True),
+        ("Random Search", "MEMETIC", np.array(learned["Random_Search"]["w1_median_seed_vec"]), np.array(learned["Random_Search"]["w2_median_seed_vec"]), True),
+        ("Memetic DT-GA (No-Var)", "MEMETIC", np.array(learned["Memetic_DT_GA_NoVar"]["w1_median_seed_vec"]), np.array(learned["Memetic_DT_GA_NoVar"]["w2_median_seed_vec"]), True),
+        ("Memetic DT-GA (Primary)", "MEMETIC", w1_mem, w2_mem, True),
+    ]
+    feas_all11 = {}
+    for pn_f, pm_f, w1_f, w2_f, un_f in all11_feas_specs:
+        if pn_f == "FCFS":
+            tm_f, tj_f = p6_may_fcfs, p6_jo_fcfs
+        elif pn_f == "Memetic DT-GA (Primary)":
+            tm_f, tj_f = p6_may_mem, p6_jo_mem
+        else:
+            tm_f = [trace_day_detailed(d, cfg_w1, pm_f, w=w1_f, use_normalized=un_f) for d in days_may]
+            tj_f = [trace_day_detailed(d, cfg_w2, pm_f, w=w2_f, use_normalized=un_f) for d in days_jo]
+        feas_all11[pn_f] = {"may": agg_p6(tm_f), "juloct": agg_p6(tj_f)}
 
     out["point6_feasibility"] = {
         "may_fcfs": agg_p6(p6_may_fcfs),
         "may_memetic": agg_p6(p6_may_mem),
         "jo_fcfs": agg_p6(p6_jo_fcfs),
         "jo_memetic": agg_p6(p6_jo_mem),
+        "all_11_policies_154d": feas_all11,
     }
 
     # =========================================================================
@@ -992,7 +1053,7 @@ def main():
                              d.obs_tat_cap180, d.obs_tat_uncap)
             o_z = simulate_day(dz, cfg, policy, w=w_vec, use_normalized=unorm, use_synergy=usyn, use_quadratic_aging=uage)
             v_end = d.enc_first_t2 + o_z.tats  # simulated validation end time
-            cmax_sim = v_end - cfg.val_service_min
+            cmax_sim = o_z.enc_cmax  # true analytical Fork/Join completion time C_max,i (distinct from v_start when validator wait > 0)
             arr_s = day_sorted_arrivals[d.order_date]
             cum_v = np.searchsorted(arr_s, cmax_sim, side="right").astype(float)
             dow_a, pvol_a, gm_a = day_gmat[d.order_date]
@@ -1041,7 +1102,7 @@ def main():
             cfg_d = SimConfig(cfg.prep_lags, cfg.cadence_epochs, 1.0, cadence_mult=kd, routing="lwr")
             o_ex = simulate_day(dz_ex, cfg_d, policy, w=w_vec, use_normalized=unorm)
             v_end = d.enc_first_t2 + o_ex.tats
-            cmax_sim = v_end - 1.0
+            cmax_sim = o_ex.enc_cmax
             arr_s = day_sorted_arrivals[d.order_date]
             cum_v = np.searchsorted(arr_s, cmax_sim, side="right").astype(float)
             dow_a, pvol_a, gm_a = day_gmat[d.order_date]
@@ -1084,7 +1145,7 @@ def main():
                              d.obs_tat_cap180, d.obs_tat_uncap)
             o_z = simulate_day(dz, cfg, policy, w=w_vec, use_normalized=unorm, use_synergy=usyn, use_quadratic_aging=uage)
             v_end = d.enc_first_t2 + o_z.tats
-            cmax_sim = v_end - cfg.val_service_min
+            cmax_sim = o_z.enc_cmax
             arr_s = day_sorted_arrivals[d.order_date]
             cum_v = np.searchsorted(arr_s, cmax_sim, side="right").astype(float)
             dow_a, pvol_a, gm_a = day_gmat[d.order_date]
@@ -1624,6 +1685,187 @@ def main():
         "coprimary_strictly_causal_rhat": subgroup_audit(rhat_raw_may["Memetic DT-GA (Primary)"]["tats"], rhat_raw_may["FCFS"]["tats"], days_may),
         "coprimary_cal_pool_30draw": sg_30,
         "secondary_replay": subgroup_audit(may_replay_m, may_replay_f, days_may),
+    }
+
+    # =========================================================================
+    # V7.2 MATCHED VALID-T5 TABLE 3 FIDELITY, MISSING-T3 BREAKDOWN, STAGGERED
+    # ADD-ONS, AND 9-COMPARATOR HOLM ADJUSTMENT FOR COPRIMARY ANALYSES
+    # =========================================================================
+    day_valid_t5_mask = {}
+    day_obs_cap180_arr = {}
+    for odate, day_df in inhouse.groupby("OrderDate", sort=True):
+        enc_codes, uniques = pd.factorize(day_df["EncounterKey"], sort=False)
+        n_enc_d = len(uniques)
+        j_t2 = day_df["T2_Min"].values.astype(float)
+        j_t4 = day_df["T4_Min"].values.astype(float)
+        j_t5 = day_df["T5_Raw_Min"].values.astype(float)
+        e_t2 = np.full(n_enc_d, 1e9); e_t4 = np.full(n_enc_d, -1e9); e_t5 = np.full(n_enc_d, np.nan)
+        for idx_j in range(len(day_df)):
+            ee = enc_codes[idx_j]
+            if j_t2[idx_j] < e_t2[ee]: e_t2[ee] = j_t2[idx_j]
+            if j_t4[idx_j] > e_t4[ee]: e_t4[ee] = j_t4[idx_j]
+            if np.isfinite(j_t5[idx_j]) and (not np.isfinite(e_t5[ee]) or j_t5[idx_j] > e_t5[ee]):
+                e_t5[ee] = j_t5[idx_j]
+        vt5 = np.isfinite(e_t5) & ((e_t5 - e_t2) >= 5.0) & ((e_t5 - e_t2) <= 600.0)
+        obs_c = (e_t4 - e_t2) + np.minimum(np.maximum(0.0, e_t5 - e_t4), 180.0)
+        day_valid_t5_mask[str(odate)] = vt5
+        day_obs_cap180_arr[str(odate)] = obs_c[vt5]
+
+    def _tost15(diffs):
+        arr = np.asarray(diffs, dtype=float)
+        n_d = len(arr); mu = float(np.mean(arr)); se = float(np.std(arr, ddof=1) / np.sqrt(n_d))
+        return float(max(1.0 - stats.t.cdf((mu + 15.0) / se, df=n_d - 1), 1.0 - stats.t.cdf((15.0 - mu) / se, df=n_d - 1)))
+
+    t3_matched = {}
+    for ep_lbl, dlist_ep, cfg_ep in [
+        ("Jan-Feb", days_jf, cfg_w1), ("Mar-Apr", days_ma, cfg_w1),
+        ("May", days_may, cfg_w1), ("June", days_jun, cfg_w2), ("Jul-Oct", days_jo, cfg_w2),
+    ]:
+        sm_l, om_l, dd_l = [], [], []
+        for d in dlist_ep:
+            o = simulate_day(d, cfg_ep, "FCFS")
+            vt = day_valid_t5_mask[d.order_date]
+            ov = day_obs_cap180_arr[d.order_date]
+            sm_l.append(o.tats[vt]); om_l.append(ov)
+            dd_l.append(float(np.mean(o.tats[vt])) - float(np.mean(ov)))
+        sm, om = np.concatenate(sm_l), np.concatenate(om_l)
+        t3_matched[ep_lbl + "_replay"] = {
+            "n_valid_t5": int(len(sm)),
+            "obs_mean": round(float(np.mean(om)), 2), "obs_p90": round(float(np.quantile(om, 0.90)), 2), "obs_sla": round(100.0 * float(np.mean(om > 120.0)), 2),
+            "sim_mean": round(float(np.mean(sm)), 2), "sim_p90": round(float(np.quantile(sm, 0.90)), 2), "sim_sla": round(100.0 * float(np.mean(sm > 120.0)), 2),
+            "bias": round(float(np.mean(dd_l)), 2), "mae": round(float(np.mean(np.abs(dd_l))), 2),
+            "tost_p": round(_tost15(dd_l), 4), "ks_d": round(float(stats.ks_2samp(sm, om).statistic), 3),
+        }
+
+    for ep_lbl, dlist_ep, base_fcfs_ep, draws_ep, pred_ep, cfg_ep in [
+        ("May", days_may, base_may_11["FCFS"], draws_may, sc_pred_w1, cfg_w1),
+        ("Jul-Oct", days_jo, base_jo_11["FCFS"], draws_jo, sc_pred_w2, cfg_w2),
+    ]:
+        om_cat = np.concatenate([day_obs_cap180_arr[d.order_date] for d in dlist_ep])
+        mm, mp90, msla, mb, mmae, mtost, mks = [], [], [], [], [], [], []
+        for r_idx in range(N_DRAWS):
+            sm_l, dd_l = [], []
+            for i_d, d in enumerate(dlist_ep):
+                t_m = np.maximum(5.0, base_fcfs_ep[i_d] + draws_ep[r_idx][i_d])[day_valid_t5_mask[d.order_date]]
+                sm_l.append(t_m)
+                dd_l.append(float(np.mean(t_m)) - float(np.mean(day_obs_cap180_arr[d.order_date])))
+            sm_cat = np.concatenate(sm_l)
+            mm.append(float(np.mean(sm_cat))); mp90.append(float(np.quantile(sm_cat, 0.90))); msla.append(100.0 * float(np.mean(sm_cat > 120.0)))
+            mb.append(float(np.mean(dd_l))); mmae.append(float(np.mean(np.abs(dd_l))))
+            mtost.append(_tost15(dd_l)); mks.append(float(stats.ks_2samp(sm_cat, om_cat).statistic))
+        t3_matched[ep_lbl + "_30draw_cal"] = {
+            "n_valid_t5": int(len(om_cat)),
+            "sim_mean": round(float(np.mean(mm)), 2), "sim_p90": round(float(np.mean(mp90)), 2), "sim_sla": round(float(np.mean(msla)), 2),
+            "bias": round(float(np.mean(mb)), 2), "mae": round(float(np.mean(mmae)), 2),
+            "tost_p": round(float(np.mean(mtost)), 4), "ks_d": round(float(np.mean(mks)), 3),
+        }
+        # Full ex-ante matched on valid_t5
+        sm_ex_l, dd_ex_l = [], []
+        for d in dlist_ep:
+            kd = kp_sc_map[d.order_date]
+            sb = zlib.crc32(d.order_date.encode("utf-8")) & 0xFFFFFFFF
+            rng_p = np.random.default_rng(sb ^ 0x55AA1234)
+            p_draw = np.array([float(jf_pools[int(g)][int(rng_p.integers(0, len(jf_pools[int(g)])))]) for g in d.job_group])
+            dz_ex = DayWorkload(d.order_date, d.year_month, d.n_jobs, d.n_encounters, d.job_enc, d.job_group, d.job_t2,
+                                d.job_pred_dur, p_draw, d.enc_first_t2, d.enc_job_counts, np.zeros_like(d.enc_res_lag),
+                                d.obs_tat_cap180, d.obs_tat_uncap)
+            cfg_d = SimConfig(cfg_ep.prep_lags, cfg_ep.cadence_epochs, 1.0, cadence_mult=kd, routing="lwr")
+            o_ex = simulate_day(dz_ex, cfg_d, "FCFS")
+            v_end = d.enc_first_t2 + o_ex.tats
+            cmax_sim = o_ex.enc_cmax
+            cum_v = np.searchsorted(day_sorted_arrivals[d.order_date], cmax_sim, side="right").astype(float)
+            dow_a, pvol_a, gm_a = day_gmat[d.order_date]
+            uu = np.random.default_rng((sb ^ 0xA3B2026) & 0xFFFFFFFF).random(d.n_encounters)
+            r_hat = np.maximum(0.0, pred_ep.sample_predictive(cmax_sim, dow_a, cum_v, pvol_a, d.enc_job_counts, gm_a, uu) - 1.0)
+            t_m = np.maximum(5.0, v_end + r_hat - d.enc_first_t2)[day_valid_t5_mask[d.order_date]]
+            sm_ex_l.append(t_m)
+            dd_ex_l.append(float(np.mean(t_m)) - float(np.mean(day_obs_cap180_arr[d.order_date])))
+        sm_ex = np.concatenate(sm_ex_l)
+        t3_matched[ep_lbl + "_full_exante"] = {
+            "n_valid_t5": int(len(sm_ex)),
+            "sim_mean": round(float(np.mean(sm_ex)), 2), "sim_p90": round(float(np.quantile(sm_ex, 0.90)), 2), "sim_sla": round(100.0 * float(np.mean(sm_ex > 120.0)), 2),
+            "bias": round(float(np.mean(dd_ex_l)), 2), "mae": round(float(np.mean(np.abs(dd_ex_l))), 2),
+            "tost_p": round(_tost15(dd_ex_l), 4), "ks_d": round(float(stats.ks_2samp(sm_ex, om_cat).statistic), 3),
+        }
+
+    # Missing-T3 unidirectional vs bidirectional breakdown + 51 Device_ID=-1 + staggered add-ons
+    n_tot_j = len(inhouse)
+    miss_t3_mask = inhouse["T3_Min"].isna()
+    unidir_mask = inhouse["ResourceGroup"].isin(["Hematology", "Coagulation", "Urinalysis"])
+    bidir_sec_mask = inhouse["ResourceGroup"].isin(["Biochemistry", "Immunoassay"])
+    extra51_mask = inhouse["T3_Min"].notna() & (inhouse["T3_Min"] > inhouse["T2_Min"]) & (inhouse["T4_Min"] > inhouse["T3_Min"]) & (~inhouse["Device_ID"].isin({6, 18, 21, 15, 17, 14}))
+    stagger_audit = {}
+    for s_lbl, dlist_s in [("all_304d", list(ws.values())), ("may_31d", days_may), ("juloct_123d", days_jo)]:
+        n_e_tot = sum(d.n_encounters for d in dlist_s)
+        n_e_st = sum(
+            1 for d in dlist_s for ee in range(d.n_encounters)
+            if (np.max(d.job_t2[d.job_enc == ee]) - np.min(d.job_t2[d.job_enc == ee])) > 1e-6
+        )
+        stagger_audit[s_lbl] = {"n_enc": n_e_tot, "n_staggered": n_e_st, "pct": round(100.0 * n_e_st / max(1, n_e_tot), 3)}
+
+    # 9-comparator Holm-adjusted P values for Coprimary 1 (r_hat_i) and Coprimary 2 (30-draw cal pool)
+    # Excluding Memetic DT-GA (No-Var) internal ablation variant -> exact 9 comparator family
+    comps_9 = [
+        "FCFS", "SPT", "EDD", "LST", "HRRN", "Completion Heuristic",
+        "Standard Linear DT-GA", "Differential Evolution", "Random Search",
+    ]
+    def _holm_adj(pvals):
+        m = len(pvals); order = np.argsort(pvals); adj = np.zeros(m); rmax = 0.0
+        for r_i, idx_i in enumerate(order):
+            rmax = max(rmax, min(1.0, float(pvals[idx_i]) * (m - r_i)))
+            adj[idx_i] = rmax
+        return adj
+
+    rhat_raw_p_may, rhat_raw_p_all = [], []
+    cal30_raw_p_may, cal30_raw_p_all = [], []
+    for cname in comps_9:
+        dm_r = rhat_raw_may["Memetic DT-GA (Primary)"]["day_sla"] - rhat_raw_may[cname]["day_sla"]
+        da_r = np.concatenate([dm_r, rhat_raw_jo["Memetic DT-GA (Primary)"]["day_sla"] - rhat_raw_jo[cname]["day_sla"]])
+        rhat_raw_p_may.append(float(perm_mod.sign_flip_permutation_wilcoxon(dm_r)))
+        rhat_raw_p_all.append(float(perm_mod.sign_flip_permutation_wilcoxon(da_r)))
+
+        # 30-draw averaged daily SLA difference vs cname
+        dm_c_mat, dj_c_mat = [], []
+        for r_idx in range(N_DRAWS):
+            dm_c_mat.append([
+                100.0 * (float(np.mean(np.maximum(5.0, base_may_11["Memetic DT-GA (Primary)"][i] + draws_may[r_idx][i]) > 120.0))
+                         - float(np.mean(np.maximum(5.0, base_may_11[cname][i] + draws_may[r_idx][i]) > 120.0)))
+                for i in range(len(days_may))
+            ])
+            dj_c_mat.append([
+                100.0 * (float(np.mean(np.maximum(5.0, base_jo_11["Memetic DT-GA (Primary)"][i] + draws_jo[r_idx][i]) > 120.0))
+                         - float(np.mean(np.maximum(5.0, base_jo_11[cname][i] + draws_jo[r_idx][i]) > 120.0)))
+                for i in range(len(days_jo))
+            ])
+        dm_c = np.mean(dm_c_mat, axis=0)
+        da_c = np.concatenate([dm_c, np.mean(dj_c_mat, axis=0)])
+        cal30_raw_p_may.append(float(perm_mod.sign_flip_permutation_wilcoxon(dm_c)))
+        cal30_raw_p_all.append(float(perm_mod.sign_flip_permutation_wilcoxon(da_c)))
+
+    rhat_holm_may = _holm_adj(rhat_raw_p_may)
+    rhat_holm_all = _holm_adj(rhat_raw_p_all)
+    cal30_holm_may = _holm_adj(cal30_raw_p_may)
+    cal30_holm_all = _holm_adj(cal30_raw_p_all)
+
+    out["v72_matched_fidelity_and_audits"] = {
+        "table3_matched_valid_t5": t3_matched,
+        "missing_t3_breakdown": {
+            "total_jobs": int(n_tot_j), "total_missing": int(miss_t3_mask.sum()), "total_missing_pct": round(100.0 * float(miss_t3_mask.mean()), 2),
+            "unidir_missing": int((unidir_mask & miss_t3_mask).sum()), "unidir_pct_of_all": round(100.0 * float((unidir_mask & miss_t3_mask).sum()) / n_tot_j, 2),
+            "bidir_missing": int((bidir_sec_mask & miss_t3_mask).sum()), "bidir_pct_of_all": round(100.0 * float((bidir_sec_mask & miss_t3_mask).sum()) / n_tot_j, 2),
+            "extra51_count": int(extra51_mask.sum()),
+            "extra51_by_group": inhouse[extra51_mask]["ResourceGroup"].value_counts().to_dict(),
+        },
+        "staggered_addons": stagger_audit,
+        "coprimary_9comp_holm": {
+            cname: {
+                "rhat_may_raw_p": round(rhat_raw_p_may[i], 4), "rhat_may_holm_p": round(float(rhat_holm_may[i]), 4),
+                "rhat_pooled_raw_p": round(rhat_raw_p_all[i], 4), "rhat_pooled_holm_p": round(float(rhat_holm_all[i]), 4),
+                "cal30_may_raw_p": round(cal30_raw_p_may[i], 4), "cal30_may_holm_p": round(float(cal30_holm_may[i]), 4),
+                "cal30_pooled_raw_p": round(cal30_raw_p_all[i], 4), "cal30_pooled_holm_p": round(float(cal30_holm_all[i]), 4),
+            }
+            for i, cname in enumerate(comps_9)
+        },
     }
 
     os.makedirs(os.path.dirname(os.path.abspath(out_json_path)), exist_ok=True)

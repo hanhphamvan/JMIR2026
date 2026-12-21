@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software or synthetic benchmark dataset, please cite it using the metadata below."
 type: software
-version: 1.4.1
+version: 1.4.2
 title: "Specimen Dispatch Optimization for Outpatient Laboratory Turnaround Time: Retrospective Fork/Join Simulation Study With 2 Temporal Validation Waves"
 authors:
   - family-names: Pham
@@ -15,7 +15,7 @@ authors:
     given-names: Hoang Son
 license: MIT
 repository-code: "https://github.com/hanhphamvan/JMIR2026"
-date-released: 2026-12-18
+date-released: 2026-12-21
 keywords:
   - digital twin
   - genetic algorithm
